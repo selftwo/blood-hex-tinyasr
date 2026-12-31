@@ -1,0 +1,178 @@
+// Wispr Flow-style durable recording history search, ranking, and analytics engine.
+//
+// Designed for sub-millisecond search over thousands of voice dictations on Android ARM64.
+
+@derive(std.Json)
+pub struct RecordingSummary {
+    pub id: str
+    pub created_at_ms: u64
+    pub duration_ms: u64
+    pub language: str
+    pub target_app: str
+    pub transcript: str
+    pub status: str
+    pub word_count: u64
+    pub audio_bytes: u64
+    pub starred: bool
+}
+
+@derive(std.Json)
+pub struct SearchHit {
+    pub id: str
+    pub score: u64
+    pub snippet: str
+}
+
+@derive(std.Json, Copy)
+pub struct HistoryStats {
+    pub total_recordings: u64
+    pub completed_recordings: u64
+    pub interrupted_recordings: u64
+    pub total_words: u64
+    pub total_duration_ms: u64
+    pub total_audio_bytes: u64
+    pub avg_wpm: u64
+    pub estimated_minutes_saved: u64
+}
+
+fn contains_ci(haystack: str, needle_lower: str) -> bool {
+    if (needle_lower.is_empty()) {
+        return true
+    }
+    std.text.ascii_lower_str(haystack).contains(needle_lower)
+}
+
+fn make_snippet(transcript: str, first_term: str) -> str {
+    let trimmed = transcript.trim()
+    if (trimmed.len() <= 140) {
+        return trimmed
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    let pos = lower.find(first_term) catch { NotFound { .. } => 0 }
+    let start_raw = if (pos > 40) { pos - 40 } else { 0 }
+    let start = trimmed.floor_char_boundary(start_raw)
+    let end_raw = if (start + 140 < trimmed.len()) { start + 140 } else { trimmed.len() }
+    let end = trimmed.floor_char_boundary(end_raw)
+    let piece = trimmed[start..end].trim()
+    let prefix = if (start > 0) { "…" } else { "" }
+    let suffix = if (end < trimmed.len()) { "…" } else { "" }
+    "$prefix$piece$suffix"
+}
+
+/// Searches recording summaries with multi-term AND matching across transcript, language, and target app.
+/// Ranks exact phrase matches highest, then starred items, then newest timestamp.
+pub fn search_recordings(records: Vec<RecordingSummary>, query: str) -> Vec<SearchHit> {
+    let q_trim = query.trim()
+    let q_lower = std.text.ascii_lower_str(q_trim)
+    let raw_terms = q_lower.split(" ")
+    let terms: Vec<str> = []
+    for t in raw_terms {
+        if (!t.is_empty()) {
+            terms.push(t.clone())
+        }
+    }
+    let hits: Vec<SearchHit> = []
+    for r in records {
+        if (terms.is_empty()) {
+            let snip = if (r.transcript.len() > 140) {
+                let end = r.transcript.floor_char_boundary(140)
+                let p = r.transcript[0..end].trim()
+                "$p…"
+            } else {
+                r.transcript.trim()
+            }
+            hits.push(SearchHit {
+                id: r.id.clone()
+                score: r.created_at_ms
+                snippet: snip
+            })
+            continue
+        }
+        let all_match = true
+        let score: u64 = 100
+        for term in terms {
+            let in_text = contains_ci(r.transcript, term)
+            let in_lang = contains_ci(r.language, term)
+            let in_app = contains_ci(r.target_app, term)
+            let in_status = contains_ci(r.status, term)
+            if (!in_text && !in_lang && !in_app && !in_status) {
+                all_match = false
+                break
+            }
+            if (in_text) {
+                score += 50
+            }
+            if (in_app) {
+                score += 20
+            }
+            if (in_lang) {
+                score += 15
+            }
+        }
+        if (all_match) {
+            if (contains_ci(r.transcript, q_lower)) {
+                score += 100
+            }
+            if (r.starred) {
+                score += 25
+            }
+            let first_term = terms[0]
+            hits.push(SearchHit {
+                id: r.id.clone()
+                score: score
+                snippet: make_snippet(r.transcript, first_term)
+            })
+        }
+    }
+    // Sort hits descending by score
+    hits.sort_by { a, b =>
+        if (a.score > b.score) {
+            Ordering.Less
+        } else if (a.score < b.score) {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+    hits
+}
+
+/// Computes Wispr Flow-style dictation productivity analytics across all saved recordings.
+pub fn compute_history_stats(records: Vec<RecordingSummary>) -> HistoryStats {
+    let total: u64 = 0
+    let completed: u64 = 0
+    let interrupted: u64 = 0
+    let words: u64 = 0
+    let dur_ms: u64 = 0
+    let bytes: u64 = 0
+    for r in records {
+        total += 1
+        if (r.status == "interrupted") {
+            interrupted += 1
+        } else if (r.status == "completed" || r.status == "recovered") {
+            completed += 1
+        }
+        words += r.word_count
+        dur_ms += r.duration_ms
+        bytes += r.audio_bytes
+    }
+    let avg_wpm: u64 = if (dur_ms >= 1000 && words > 0) {
+        (words * 60000) / dur_ms
+    } else {
+        0
+    }
+    // Mobile typing average ~38 WPM -> time saved = (words / 38) - audio_minutes
+    let typing_ms: u64 = (words * 60000) / 38
+    let saved_ms: u64 = if (typing_ms > dur_ms) { typing_ms - dur_ms } else { 0 }
+    let saved_min: u64 = saved_ms / 60000
+    HistoryStats {
+        total_recordings: total
+        completed_recordings: completed
+        interrupted_recordings: interrupted
+        total_words: words
+        total_duration_ms: dur_ms
+        total_audio_bytes: bytes
+        avg_wpm: avg_wpm
+        estimated_minutes_saved: saved_min
+    }
+}

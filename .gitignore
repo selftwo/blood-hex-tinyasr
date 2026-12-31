@@ -1,0 +1,16 @@
+.gradle/
+.kotlin/
+**/build/
+**/.cxx/
+local.properties
+.idea/
+*.iml
+signing/
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.apk
+blood_core/libhexblood_host.so
+blood_core/.blood/
+.DS_Store

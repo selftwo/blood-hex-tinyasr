@@ -1,0 +1,467 @@
+// Canonical TinyASR 38-pack / 75-language registry and TinyLID routing engine.
+//
+// Strict TinyASR-only policy: only Telegram's quantized INT4 Zipformer packs (~30-38 MiB each),
+// Silero VAD, TinyPar paragraph splitter, and TinyLID 78-language detector.
+// English (`en-es-it-pt`) and Hindi (`hi-mr-ur`) packs are pre-bundled offline in the APK.
+
+@derive(std.Json)
+pub struct PackSpec {
+    pub id: str
+    pub file: str
+    pub size_bytes: u64
+    pub prebundled: bool
+    pub languages: Vec<str>
+    pub label: str
+    pub group: str
+}
+
+pub fn all_packs() -> Vec<PackSpec> {
+    let packs: Vec<PackSpec> = []
+    // Pre-bundled core packs (ready immediately offline on first launch: English, Hindi, Malayalam!)
+    packs.push(PackSpec {
+        id: "en-es-it-pt"
+        file: "en-es-it-pt.tzf.gz"
+        size_bytes: 32201841
+        prebundled: true
+        languages: ["en", "es", "it", "pt"]
+        label: "English, Spanish, Italian, Portuguese"
+        group: "Pre-installed Offline"
+    })
+    packs.push(PackSpec {
+        id: "hi-mr-ur"
+        file: "hi-mr-ur.tzf.gz"
+        size_bytes: 31845599
+        prebundled: true
+        languages: ["hi", "hi-Deva", "mr", "mr-Deva", "ur"]
+        label: "Hindi, Marathi, Urdu (+ Hinglish)"
+        group: "Pre-installed Offline"
+    })
+    packs.push(PackSpec {
+        id: "ta-te-kn-ml"
+        file: "ta-te-kn-ml.tzf.gz"
+        size_bytes: 38749394
+        prebundled: true
+        languages: ["ta", "te", "kn", "ml"]
+        label: "Malayalam (Tamil, Telugu, Kannada)"
+        group: "Pre-installed Offline"
+    })
+    packs.push(PackSpec {
+        id: "gu-bn-pa-si-or-as"
+        file: "gu-bn-pa-si-or-as.tzf.gz"
+        size_bytes: 38290793
+        prebundled: false
+        languages: ["gu", "pa", "si", "or", "as"]
+        label: "Gujarati, Punjabi, Sinhala, Odia, Assamese"
+        group: "India & South Asia"
+    })
+    packs.push(PackSpec {
+        id: "bn"
+        file: "bn.tzf.gz"
+        size_bytes: 35834382
+        prebundled: false
+        languages: ["bn"]
+        label: "Bengali"
+        group: "India & South Asia"
+    })
+    // Major European & Global packs
+    packs.push(PackSpec {
+        id: "fr-de"
+        file: "fr-de.tzf.gz"
+        size_bytes: 32274593
+        prebundled: false
+        languages: ["fr", "de"]
+        label: "French, German"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "en-ru-uk"
+        file: "en-ru-uk.tzf.gz"
+        size_bytes: 33400935
+        prebundled: false
+        languages: ["ru", "uk"]
+        label: "Russian, Ukrainian"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "ar"
+        file: "ar.tzf.gz"
+        size_bytes: 31288207
+        prebundled: false
+        languages: ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR"]
+        label: "Arabic (12 dialects)"
+        group: "Middle East & Africa"
+    })
+    packs.push(PackSpec {
+        id: "zh"
+        file: "zh.tzf.gz"
+        size_bytes: 37248441
+        prebundled: false
+        languages: ["zh", "zh-Hans", "zh-Hant"]
+        label: "Chinese (Mandarin Simplified & Traditional)"
+        group: "East & Southeast Asia"
+    })
+    packs.push(PackSpec {
+        id: "ja"
+        file: "ja.tzf.gz"
+        size_bytes: 38764152
+        prebundled: false
+        languages: ["ja", "ja-Hira", "ja-Kana"]
+        label: "Japanese"
+        group: "East & Southeast Asia"
+    })
+    packs.push(PackSpec {
+        id: "ko"
+        file: "ko.tzf.gz"
+        size_bytes: 37771646
+        prebundled: false
+        languages: ["ko"]
+        label: "Korean"
+        group: "East & Southeast Asia"
+    })
+    packs.push(PackSpec {
+        id: "yue"
+        file: "yue.tzf.gz"
+        size_bytes: 39728127
+        prebundled: false
+        languages: ["yue"]
+        label: "Cantonese"
+        group: "East & Southeast Asia"
+    })
+    packs.push(PackSpec {
+        id: "id-ms"
+        file: "id-ms.tzf.gz"
+        size_bytes: 31307751
+        prebundled: false
+        languages: ["id", "ms"]
+        label: "Indonesian, Malay"
+        group: "East & Southeast Asia"
+    })
+    packs.push(PackSpec {
+        id: "vi"
+        file: "vi.tzf.gz"
+        size_bytes: 36794081
+        prebundled: false
+        languages: ["vi"]
+        label: "Vietnamese"
+        group: "East & Southeast Asia"
+    })
+    packs.push(PackSpec {
+        id: "th-lo"
+        file: "th-lo.tzf.gz"
+        size_bytes: 36804890
+        prebundled: false
+        languages: ["th", "lo"]
+        label: "Thai, Lao"
+        group: "East & Southeast Asia"
+    })
+    packs.push(PackSpec {
+        id: "nl-sv-no-da-is-af"
+        file: "nl-sv-no-da-is-af.tzf.gz"
+        size_bytes: 38278216
+        prebundled: false
+        languages: ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"]
+        label: "Dutch, Swedish, Norwegian, Danish, Icelandic, Afrikaans"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "pl-cs-sk"
+        file: "pl-cs-sk.tzf.gz"
+        size_bytes: 31813790
+        prebundled: false
+        languages: ["pl", "cs", "sk"]
+        label: "Polish, Czech, Slovak"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "tr-az"
+        file: "tr-az.tzf.gz"
+        size_bytes: 31313514
+        prebundled: false
+        languages: ["tr", "az"]
+        label: "Turkish, Azerbaijani"
+        group: "Middle East & Central Asia"
+    })
+    packs.push(PackSpec {
+        id: "fa"
+        file: "fa.tzf.gz"
+        size_bytes: 35815700
+        prebundled: false
+        languages: ["fa"]
+        label: "Persian (Farsi)"
+        group: "Middle East & Central Asia"
+    })
+    packs.push(PackSpec {
+        id: "he"
+        file: "he.tzf.gz"
+        size_bytes: 37799563
+        prebundled: false
+        languages: ["he"]
+        label: "Hebrew"
+        group: "Middle East & Africa"
+    })
+    packs.push(PackSpec {
+        id: "el"
+        file: "el.tzf.gz"
+        size_bytes: 35845004
+        prebundled: false
+        languages: ["el"]
+        label: "Greek"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "hu-fi-et"
+        file: "hu-fi-et.tzf.gz"
+        size_bytes: 37774766
+        prebundled: false
+        languages: ["hu", "fi", "et"]
+        label: "Hungarian, Finnish, Estonian"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "ro-sq"
+        file: "ro-sq.tzf.gz"
+        size_bytes: 36809390
+        prebundled: false
+        languages: ["ro", "sq"]
+        label: "Romanian, Albanian"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "bg-sr-hr-bs-sl-mk"
+        file: "bg-sr-hr-bs-sl-mk.tzf.gz"
+        size_bytes: 36792926
+        prebundled: false
+        languages: ["bg", "sr", "sr_latn", "hr", "bs", "sl", "mk"]
+        label: "Bulgarian, Serbian, Croatian, Bosnian, Slovenian, Macedonian"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "lt-lv"
+        file: "lt-lv.tzf.gz"
+        size_bytes: 36807639
+        prebundled: false
+        languages: ["lt", "lv"]
+        label: "Lithuanian, Latvian"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "be"
+        file: "be.tzf.gz"
+        size_bytes: 36771925
+        prebundled: false
+        languages: ["be"]
+        label: "Belarusian"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "ka-hy"
+        file: "ka-hy.tzf.gz"
+        size_bytes: 36813389
+        prebundled: false
+        languages: ["ka", "hy"]
+        label: "Georgian, Armenian"
+        group: "Middle East & Central Asia"
+    })
+    packs.push(PackSpec {
+        id: "kk-ky"
+        file: "kk-ky.tzf.gz"
+        size_bytes: 37766871
+        prebundled: false
+        languages: ["kk", "ky"]
+        label: "Kazakh, Kyrgyz"
+        group: "Middle East & Central Asia"
+    })
+    packs.push(PackSpec {
+        id: "uz"
+        file: "uz.tzf.gz"
+        size_bytes: 34192850
+        prebundled: false
+        languages: ["uz-Latn", "uz-Cyrl"]
+        label: "Uzbek"
+        group: "Middle East & Central Asia"
+    })
+    packs.push(PackSpec {
+        id: "tg"
+        file: "tg.tzf.gz"
+        size_bytes: 36742404
+        prebundled: false
+        languages: ["tg"]
+        label: "Tajik"
+        group: "Middle East & Central Asia"
+    })
+    packs.push(PackSpec {
+        id: "tk"
+        file: "tk.tzf.gz"
+        size_bytes: 36778359
+        prebundled: false
+        languages: ["tk"]
+        label: "Turkmen"
+        group: "Middle East & Central Asia"
+    })
+    packs.push(PackSpec {
+        id: "tt-ba"
+        file: "tt-ba.tzf.gz"
+        size_bytes: 37754690
+        prebundled: false
+        languages: ["tt", "ba"]
+        label: "Tatar, Bashkir"
+        group: "Europe"
+    })
+    packs.push(PackSpec {
+        id: "ku"
+        file: "ku.tzf.gz"
+        size_bytes: 36787172
+        prebundled: false
+        languages: ["ku-Kurmanji", "ku-Sorani"]
+        label: "Kurdish (Kurmanji, Sorani)"
+        group: "Middle East & Central Asia"
+    })
+    packs.push(PackSpec {
+        id: "am"
+        file: "am.tzf.gz"
+        size_bytes: 36730123
+        prebundled: false
+        languages: ["am"]
+        label: "Amharic"
+        group: "Middle East & Africa"
+    })
+    packs.push(PackSpec {
+        id: "mn"
+        file: "mn.tzf.gz"
+        size_bytes: 36715471
+        prebundled: false
+        languages: ["mn"]
+        label: "Mongolian"
+        group: "East & Southeast Asia"
+    })
+    packs.push(PackSpec {
+        id: "my"
+        file: "my.tzf.gz"
+        size_bytes: 35838550
+        prebundled: false
+        languages: ["my"]
+        label: "Burmese"
+        group: "East & Southeast Asia"
+    })
+    packs.push(PackSpec {
+        id: "en-km"
+        file: "en-km.tzf.gz"
+        size_bytes: 30127841
+        prebundled: false
+        languages: ["km"]
+        label: "Khmer"
+        group: "East & Southeast Asia"
+    })
+    packs
+}
+
+/// Normalizes a user or Android locale code (e.g. "hi_IN", "in", "nb", "zh-CN") to a TinyASR language code.
+pub fn normalize_lang_code(raw: str) -> str {
+    let trimmed = raw.trim()
+    if (trimmed.is_empty()) {
+        return "en"
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    match lower {
+        "en" | "en-us" | "en-gb" | "en-in" | "en_us" | "en_gb" | "en_in" => "en"
+        "hi" | "hi-in" | "hi_in" => "hi"
+        "hi-deva" | "hi_deva" => "hi-Deva"
+        "mr" | "mr-in" | "mr_in" => "mr"
+        "mr-deva" | "mr_deva" => "mr-Deva"
+        "ur" | "ur-pk" | "ur-in" => "ur"
+        "in" | "id" | "id-id" => "id"
+        "no" | "nb" | "nb-no" | "no-bokmal" => "no-Bokmål"
+        "nn" | "nn-no" | "no-nynorsk" => "no-Nynorsk"
+        "zh" | "zh-cn" | "zh_cn" | "zh-hans" | "zh-sg" => "zh-Hans"
+        "zh-tw" | "zh_tw" | "zh-hk" | "zh-hant" => "zh-Hant"
+        "iw" | "he" | "he-il" => "he"
+        "ku" | "ku-kurmanji" => "ku-Kurmanji"
+        "ku-sorani" | "ckb" => "ku-Sorani"
+        "uz" | "uz-latn" => "uz-Latn"
+        "uz-cyrl" => "uz-Cyrl"
+        _ => {
+            // Preserve exact dialect tag if present in catalog, else take primary subtag before '-' or '_'
+            let packs = all_packs()
+            for p in packs {
+                for l in p.languages {
+                    if (std.text.ascii_lower_str(l) == lower) {
+                        return l.clone()
+                    }
+                }
+            }
+            let parts = lower.split("-")
+            let base = if (parts.len() > 0) { parts[0].clone() } else { lower }
+            let under = base.split("_")
+            if (under.len() > 0) { under[0].clone() } else { base }
+        }
+    }
+}
+
+/// Finds the TinyASR pack id (e.g. "hi-mr-ur") that serves a given language code (e.g. "hi", "hi-Deva", "en").
+/// Returns "" if no pack supports the language.
+pub fn pack_id_for_lang(raw_lang: str) -> str {
+    let norm = normalize_lang_code(raw_lang)
+    let norm_lower = std.text.ascii_lower_str(norm)
+    let packs = all_packs()
+    for p in packs {
+        for l in p.languages {
+            if (std.text.ascii_lower_str(l) == norm_lower) {
+                return p.id.clone()
+            }
+        }
+    }
+    ""
+}
+
+/// Builds a deduplicated comma-separated candidate list for `tinylid_detect` from installed pack IDs
+/// and optional preferred languages (ordered first so spelling variants prefer user's script).
+pub fn build_lid_candidates(installed_packs_csv: str, preferred_csv: str) -> str {
+    let installed_set: Set<str> = Set.new()
+    for raw_p in installed_packs_csv.split(",") {
+        let p = raw_p.trim()
+        if (!p.is_empty()) {
+            installed_set.insert(p.clone())
+        }
+    }
+    let packs = all_packs()
+    let allowed: Set<str> = Set.new()
+    for p in packs {
+        if (installed_set.contains(p.id)) {
+            for l in p.languages {
+                allowed.insert(l.clone())
+            }
+        }
+    }
+    let result: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    // 1. User preferred languages first (if their pack is installed)
+    for raw_pref in preferred_csv.split(",") {
+        let trimmed = raw_pref.trim()
+        if (!trimmed.is_empty()) {
+            let norm = normalize_lang_code(trimmed)
+            if (allowed.contains(norm) && !seen.contains(norm)) {
+                seen.insert(norm.clone())
+                result.push(norm)
+            }
+        }
+    }
+    // 2. Remaining installed pack languages (skip duplicate script variants whose base is already listed)
+    for p in packs {
+        if (installed_set.contains(p.id)) {
+            for l in p.languages {
+                // Skip secondary Devanagari-only variants unless explicitly preferred
+                if ((l == "hi-Deva" && seen.contains("hi")) || (l == "mr-Deva" && seen.contains("mr"))) {
+                    continue
+                }
+                if (!seen.contains(l)) {
+                    seen.insert(l.clone())
+                    result.push(l.clone())
+                }
+            }
+        }
+    }
+    if (result.is_empty()) {
+        return "en"
+    }
+    std.text.join(result, ",")
+}

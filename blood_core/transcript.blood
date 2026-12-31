@@ -1,0 +1,403 @@
+// Streaming TinyASR event merger, word-timestamp formatter, and SRT/timestamped exporter.
+//
+// Handles all four TinyASR live JSON event kinds (`commit`, `partial`, `replace`, `eou`)
+// as well as chunked `tinyasr_file_next` word arrays, preserving exact word timestamps
+// and automatic `tinypar` paragraph breaks (`\n`, `\n\n`).
+
+@derive(std.Json)
+pub struct TimedWord {
+    pub text: str
+    pub start: f64
+    pub end: f64
+    @std.Json(omit_empty)
+    pub join: Option<bool>
+}
+
+@derive(std.Json)
+pub struct TinyAsrEvent {
+    pub r#type: str
+    @std.Json(omit_empty)
+    pub words: Vec<TimedWord>
+    @std.Json(omit_empty)
+    pub open: Vec<TimedWord>
+    @std.Json(omit_empty)
+    pub tail: Vec<TimedWord>
+    @std.Json(omit_empty)
+    pub at: Option<f64>
+    @std.Json(omit_empty)
+    pub p: Option<f64>
+}
+
+@derive(std.Json)
+pub struct StreamState {
+    pub committed: Vec<TimedWord>
+    pub open: Vec<TimedWord>
+    pub tail: Vec<TimedWord>
+    pub last_eou_at: f64
+    pub last_eou_p: f64
+}
+
+@derive(std.Json)
+pub struct StreamView {
+    pub committed_text: str
+    pub partial_text: str
+    pub full_text: str
+    pub word_count: u64
+    pub eou_detected: bool
+    pub state: StreamState
+}
+
+pub fn empty_state() -> StreamState {
+    StreamState {
+        committed: []
+        open: []
+        tail: []
+        last_eou_at: 0.0
+        last_eou_p: 0.0
+    }
+}
+
+fn is_attached_punct(word: str) -> bool {
+    if (word.is_empty()) {
+        return true
+    }
+    match word {
+        "." | "," | "!" | "?" | ";" | ":" | ")" | "]" | "}" | "।" | "。" | "，" | "？" | "！" | "\n" | "\n\n" => true
+        _ => word.starts_with("\n")
+    }
+}
+
+fn ends_with_newline_or_open(s: str) -> bool {
+    if (s.is_empty()) {
+        return true
+    }
+    s.ends_with("\n") || s.ends_with(" ") || s.ends_with("(") || s.ends_with("[") || s.ends_with("\"")
+}
+
+/// Joins TinyASR timed words into natural punctuated & paragraphed text.
+/// Respects `join: true` (used by `tinypar` for `\n`/`\n\n` and attached CJK/suffix tokens)
+/// and avoids spurious spaces before punctuation or after newlines.
+pub fn join_words(words: Vec<TimedWord>) -> str {
+    let out = ""
+    for w in words {
+        let t = w.text
+        if (t.is_empty()) {
+            continue
+        }
+        if (t == "\n" || t == "\n\n") {
+            if (!out.is_empty() && !out.ends_with("\n")) {
+                out.push(t)
+            }
+            continue
+        }
+        let is_join = w.join ?? false
+        if (!out.is_empty() && !is_join && !is_attached_punct(t) && !ends_with_newline_or_open(out)) {
+            out.push(" ")
+        }
+        out.push(t)
+    }
+    out.trim()
+}
+
+/// Counts spoken words (excluding standalone newline/paragraph markers).
+pub fn count_spoken_words(words: Vec<TimedWord>) -> u64 {
+    let count: u64 = 0
+    for w in words {
+        let t = w.text.trim()
+        if (!t.is_empty() && t != "\n" && t != "\n\n") {
+            count += 1
+        }
+    }
+    count
+}
+
+/// Applies a JSON array of TinyASR live session events to the current stream state.
+/// Never traps on malformed/empty JSON: returns the unchanged state safely.
+pub fn merge_events_json(state_json: str, events_json: str) -> StreamView {
+    let state = if (state_json.trim().is_empty()) {
+        empty_state()
+    } else {
+        std.json.decode<StreamState>(state_json) catch {
+            std.json.Bad { .. } => empty_state()
+        }
+    }
+    let trimmed_ev = events_json.trim()
+    let eou_hit = false
+    if (!trimmed_ev.is_empty() && trimmed_ev != "[]") {
+        let events = std.json.decode<Vec<TinyAsrEvent>>(trimmed_ev) catch {
+            std.json.Bad { .. } => []
+        }
+        for ev in events {
+            match ev.r#type {
+                "commit" => {
+                    for w in ev.words {
+                        state.committed.push(TimedWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join })
+                    }
+                    state.open = []
+                    state.tail = []
+                }
+                "replace" => {
+                    let repl: Vec<TimedWord> = []
+                    for w in ev.words {
+                        repl.push(TimedWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join })
+                    }
+                    state.committed = repl
+                    state.open = []
+                    state.tail = []
+                }
+                "partial" => {
+                    let op: Vec<TimedWord> = []
+                    for w in ev.open {
+                        op.push(TimedWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join })
+                    }
+                    let tl: Vec<TimedWord> = []
+                    for w in ev.tail {
+                        tl.push(TimedWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join })
+                    }
+                    state.open = op
+                    state.tail = tl
+                }
+                "eou" => {
+                    let at_v = ev.at ?? 0.0
+                    let p_v = ev.p ?? 0.0
+                    state.last_eou_at = at_v
+                    state.last_eou_p = p_v
+                    if (p_v > 0.5) {
+                        eou_hit = true
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let committed_copy: Vec<TimedWord> = []
+    for w in state.committed {
+        committed_copy.push(TimedWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join })
+    }
+    let partial_words: Vec<TimedWord> = []
+    for w in state.open {
+        partial_words.push(TimedWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join })
+    }
+    for w in state.tail {
+        partial_words.push(TimedWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join })
+    }
+    let all_words: Vec<TimedWord> = []
+    for w in committed_copy {
+        all_words.push(TimedWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join })
+    }
+    for w in partial_words {
+        all_words.push(TimedWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join })
+    }
+    let committed_text = join_words(committed_copy)
+    let partial_text = join_words(partial_words)
+    let full_text = join_words(all_words)
+    let word_count = count_spoken_words(all_words)
+    StreamView {
+        committed_text: committed_text
+        partial_text: partial_text
+        full_text: full_text
+        word_count: word_count
+        eou_detected: eou_hit
+        state: state
+    }
+}
+
+/// Formats seconds as `HH:MM:SS,mmm` for SRT subtitles.
+pub fn format_srt_time(seconds: f64) -> str {
+    let clamped = if (seconds < 0.0) { 0.0 } else { seconds }
+    let total_ms = (clamped * 1000.0 + 0.5).to_u64()
+    let ms = total_ms % 1000
+    let total_s = total_ms / 1000
+    let s = total_s % 60
+    let total_m = total_s / 60
+    let m = total_m % 60
+    let h = total_m / 60
+    let hs = pad2(h)
+    let ms_str = pad2(m)
+    let ss = pad2(s)
+    let mss = pad3(ms)
+    "$hs:$ms_str:$ss,$mss"
+}
+
+/// Formats seconds as `MM:SS` or `HH:MM:SS` for human-readable timestamps.
+pub fn format_clock_time(seconds: f64) -> str {
+    let clamped = if (seconds < 0.0) { 0.0 } else { seconds }
+    let total_s = clamped.to_u64()
+    let s = total_s % 60
+    let total_m = total_s / 60
+    let m = total_m % 60
+    let h = total_m / 60
+    let ms_str = pad2(m)
+    let ss = pad2(s)
+    if (h > 0) {
+        let hs = pad2(h)
+        "$hs:$ms_str:$ss"
+    } else {
+        "$ms_str:$ss"
+    }
+}
+
+fn pad2(v: u64) -> str {
+    if (v < 10) {
+        "0$v"
+    } else {
+        "$v"
+    }
+}
+
+fn pad3(v: u64) -> str {
+    if (v < 10) {
+        "00$v"
+    } else if (v < 100) {
+        "0$v"
+    } else {
+        "$v"
+    }
+}
+
+/// Groups timed words into readable subtitle cues (max ~10 words or ~5s or paragraph break)
+/// and emits a standard `.srt` file.
+pub fn words_to_srt(words_json: str) -> str {
+    let words = std.json.decode<Vec<TimedWord>>(words_json) catch {
+        std.json.Bad { .. } => []
+    }
+    if (words.is_empty()) {
+        return ""
+    }
+    let out = ""
+    let cue_idx: u64 = 1
+    let chunk: Vec<TimedWord> = []
+    let chunk_start: f64 = 0.0
+    let chunk_end: f64 = 0.0
+    for w in words {
+        let is_break = w.text == "\n" || w.text == "\n\n"
+        if (is_break) {
+            if (!chunk.is_empty()) {
+                let text = join_words(chunk)
+                if (!text.is_empty()) {
+                    let s0 = format_srt_time(chunk_start)
+                    let s1 = format_srt_time(chunk_end)
+                    out.push("$cue_idx\n$s0 --> $s1\n$text\n\n")
+                    cue_idx += 1
+                }
+                chunk = []
+            }
+            continue
+        }
+        if (chunk.is_empty()) {
+            chunk_start = w.start
+        }
+        let end_t = if (w.end > w.start) { w.end } else { w.start + 0.3 }
+        chunk_end = end_t
+        let ends_sent = w.text.ends_with(".") || w.text.ends_with("?") || w.text.ends_with("!") || w.text.ends_with("।") || w.text.ends_with("。")
+        chunk.push(TimedWord { text: w.text.clone(), start: w.start, end: end_t, join: w.join })
+        if (chunk.len() >= 10 || (chunk_end - chunk_start) >= 5.0 || ends_sent) {
+            let text = join_words(chunk)
+            if (!text.is_empty()) {
+                let s0 = format_srt_time(chunk_start)
+                let s1 = format_srt_time(chunk_end)
+                out.push("$cue_idx\n$s0 --> $s1\n$text\n\n")
+                cue_idx += 1
+            }
+            chunk = []
+        }
+    }
+    if (!chunk.is_empty()) {
+        let text = join_words(chunk)
+        if (!text.is_empty()) {
+            let s0 = format_srt_time(chunk_start)
+            let s1 = format_srt_time(chunk_end)
+            out.push("$cue_idx\n$s0 --> $s1\n$text\n\n")
+        }
+    }
+    out
+}
+
+/// Formats timed words as a Wispr Flow-style timestamped text transcript (`[00:00] ...`).
+pub fn words_to_timestamped_txt(words_json: str) -> str {
+    let words = std.json.decode<Vec<TimedWord>>(words_json) catch {
+        std.json.Bad { .. } => []
+    }
+    if (words.is_empty()) {
+        return ""
+    }
+    let out = ""
+    let chunk: Vec<TimedWord> = []
+    let chunk_start: f64 = 0.0
+    for w in words {
+        let is_break = w.text == "\n" || w.text == "\n\n"
+        if (is_break) {
+            if (!chunk.is_empty()) {
+                let text = join_words(chunk)
+                if (!text.is_empty()) {
+                    let ts = format_clock_time(chunk_start)
+                    out.push("[$ts] $text\n")
+                }
+                chunk = []
+            }
+            continue
+        }
+        if (chunk.is_empty()) {
+            chunk_start = w.start
+        }
+        let ends_sent = w.text.ends_with(".") || w.text.ends_with("?") || w.text.ends_with("!") || w.text.ends_with("।") || w.text.ends_with("。")
+        chunk.push(TimedWord { text: w.text.clone(), start: w.start, end: w.end, join: w.join })
+        if (chunk.len() >= 18 || (w.end - chunk_start) >= 12.0 || ends_sent) {
+            let text = join_words(chunk)
+            if (!text.is_empty()) {
+                let ts = format_clock_time(chunk_start)
+                out.push("[$ts] $text\n")
+            }
+            chunk = []
+        }
+    }
+    if (!chunk.is_empty()) {
+        let text = join_words(chunk)
+        if (!text.is_empty()) {
+            let ts = format_clock_time(chunk_start)
+            out.push("[$ts] $text\n")
+        }
+    }
+    out.trim()
+}
+
+/// Cleans and normalizes final transcript spacing (preserving paragraphs and Devanagari punctuation).
+pub fn clean_transcript(raw: str) -> str {
+    let lines = raw.lines()
+    let cleaned_lines: Vec<str> = []
+    let prev_blank = false
+    for line in lines {
+        let t = line.trim()
+        if (t.is_empty()) {
+            if (!prev_blank && !cleaned_lines.is_empty()) {
+                cleaned_lines.push("")
+                prev_blank = true
+            }
+        } else {
+            // Collapse accidental double spaces inside a line
+            let parts = t.split(" ")
+            let non_empty: Vec<str> = []
+            for p in parts {
+                if (!p.is_empty()) {
+                    non_empty.push(p.clone())
+                }
+            }
+            cleaned_lines.push(std.text.join(non_empty, " "))
+            prev_blank = false
+        }
+    }
+    // Trim trailing blank line
+    while (!cleaned_lines.is_empty()) {
+        let last_idx = cleaned_lines.len() - 1
+        let last = cleaned_lines[last_idx]
+        if (last.is_empty()) {
+            let popped = try cleaned_lines.pop()
+            if (!popped.is_ok()) {
+                break
+            }
+        } else {
+            break
+        }
+    }
+    std.text.join(cleaned_lines, "\n")
+}

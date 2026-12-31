@@ -1,0 +1,21 @@
+Package {
+    name: "hexblood"
+    version: "1.0.0"
+    ffi: Ffi {
+        symbols: [
+            "hex_blood_version",
+            "hex_blood_catalog_json",
+            "hex_blood_pack_for_lang",
+            "hex_blood_lid_candidates",
+            "hex_blood_wav_header_init",
+            "hex_blood_wav_header_patch",
+            "hex_blood_wav_validate_header",
+            "hex_blood_merge_events",
+            "hex_blood_format_transcript",
+            "hex_blood_format_srt",
+            "hex_blood_format_timestamped_txt",
+            "hex_blood_search_history",
+            "hex_blood_compute_stats"
+        ]
+    }
+}

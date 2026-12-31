@@ -1,0 +1,197 @@
+// Comprehensive unit, durability, crash-recovery, multilingual, and long-dictation tests for hexblood.
+
+test "wav header roundtrip and 60-minute long dictation math" {
+    // 60 minutes at 16 kHz mono 16-bit = 3600 * 32000 = 115,200,000 bytes (~110 MiB)
+    let one_hour_bytes: u64 = 3600 * 32000
+    let hdr = build_wav_header(one_hour_bytes)
+    assert(hdr.len() == 44)
+    let info = inspect_wav_header(hdr.view_of(), 44 + one_hour_bytes)
+    assert(info.valid)
+    assert(!info.needs_repair)
+    assert(info.sample_rate == 16000)
+    assert(info.channels == 1)
+    assert(info.bits_per_sample == 16)
+    assert(info.data_bytes == one_hour_bytes)
+    assert(info.duration_ms == 3600000)
+}
+
+test "wav crash recovery repairs unfinalized zero-length header on MemFs" {
+    provide { std.sys.MemFs } {
+        // Simulate starting a dictation: header written with 0 bytes, then 10 seconds of PCM streamed,
+        // then process is SIGKILL'd before finalizing header!
+        let init_hdr = build_wav_header(0)
+        let pcm_len: u64 = 10 * 32000 // 10 seconds
+        let disk = std.bytes.Bytes.with_capacity(44 + pcm_len)
+        disk.push_bytes(init_hdr.view_of())
+        let zeros = Vec.filled<u8>(pcm_len, 1)
+        disk.push_bytes(zeros.view_of())
+        std.sys.Fs.make_dir_all("/recordings")?
+        std.sys.Fs.write("/recordings/crashed.wav", std.bytes.Bytes.into_vec(move disk))?
+
+        let before = std.sys.Fs.read("/recordings/crashed.wav")?
+        let inspected = inspect_wav_header(before.view_of(), before.len())
+        assert(inspected.valid)
+        assert(inspected.needs_repair)
+        assert(inspected.duration_ms == 10000)
+
+        let repaired = repair_wav_file("/recordings/crashed.wav")?
+        assert(repaired.valid)
+        assert(!repaired.needs_repair)
+        assert(repaired.duration_ms == 10000)
+
+        let after = std.sys.Fs.read("/recordings/crashed.wav")?
+        let verified = inspect_wav_header(after.view_of(), after.len())
+        assert(verified.valid)
+        assert(!verified.needs_repair)
+        assert(verified.data_bytes == pcm_len)
+    }
+}
+
+test "wav handles odd trailing byte from mid-sample crash" {
+    let hdr = build_wav_header(0)
+    // 44 header + 32001 bytes (1 stray byte) -> aligns cleanly to 32000 bytes (1000 ms)
+    let info = inspect_wav_header(hdr.view_of(), 44 + 32001)
+    assert(info.valid)
+    assert(info.needs_repair)
+    assert(info.data_bytes == 32000)
+    assert(info.duration_ms == 1000)
+}
+
+test "catalog prebundles English and Hindi packs and maps all Indian languages" {
+    let packs = all_packs()
+    assert(packs.len() >= 37)
+    assert(pack_id_for_lang("en") == "en-es-it-pt")
+    assert(pack_id_for_lang("en-US") == "en-es-it-pt")
+    assert(pack_id_for_lang("hi") == "hi-mr-ur")
+    assert(pack_id_for_lang("hi_IN") == "hi-mr-ur")
+    assert(pack_id_for_lang("hi-Deva") == "hi-mr-ur")
+    assert(pack_id_for_lang("mr") == "hi-mr-ur")
+    assert(pack_id_for_lang("ur") == "hi-mr-ur")
+    assert(pack_id_for_lang("ta") == "ta-te-kn-ml")
+    assert(pack_id_for_lang("te") == "ta-te-kn-ml")
+    assert(pack_id_for_lang("ml") == "ta-te-kn-ml")
+    assert(pack_id_for_lang("gu") == "gu-bn-pa-si-or-as")
+    assert(pack_id_for_lang("bn") == "bn")
+    assert(pack_id_for_lang("in") == "id-ms") // legacy Android Indonesian code
+    assert(pack_id_for_lang("nb") == "nl-sv-no-da-is-af")
+    let ml_pre = false
+    for p in packs {
+        if p.id == "ta-te-kn-ml" && p.prebundled {
+            ml_pre = true
+        }
+    }
+    assert(ml_pre)
+}
+
+test "tinylid candidate builder prioritizes preferred languages and skips duplicate scripts" {
+    let cands = build_lid_candidates("en-es-it-pt,hi-mr-ur", "hi,en")
+    assert(cands.starts_with("hi,en,"))
+    assert(!cands.contains("hi-Deva"))
+    assert(cands.contains("mr"))
+    assert(cands.contains("ur"))
+    assert(cands.contains("es"))
+}
+
+test "streaming event merger handles commit, partial, eou, and tinypar replace" {
+    let ev1 = """
+[{"type":"partial","open":[{"text":"Hello","start":0.1,"end":0.4}],"tail":[{"text":"world...","start":0.4,"end":0.8}]}]
+"""
+    let v1 = merge_events_json("", ev1)
+    assert(v1.committed_text == "")
+    assert(v1.partial_text == "Hello world...")
+    assert(v1.full_text == "Hello world...")
+    assert(v1.word_count == 2)
+
+    let st1 = std.json.encode(v1.state)
+    let ev2 = """
+[{"type":"commit","words":[{"text":"Hello,","start":0.1,"end":0.4},{"text":"world.","start":0.4,"end":0.8}]},{"type":"eou","at":1.2,"p":0.95}]
+"""
+    let v2 = merge_events_json(st1, ev2)
+    assert(v2.committed_text == "Hello, world.")
+    assert(v2.partial_text == "")
+    assert(v2.eou_detected)
+    assert(v2.word_count == 2)
+
+    let st2 = std.json.encode(v2.state)
+    let ev3 = """
+[{"type":"replace","words":[{"text":"Hello,","start":0.1,"end":0.4},{"text":"world.","start":0.4,"end":0.8},{"text":"\\n\\n","start":0.8,"end":0.8,"join":true},{"text":"Second","start":1.5,"end":1.9},{"text":"paragraph.","start":1.9,"end":2.4}]}]
+"""
+    let v3 = merge_events_json(st2, ev3)
+    assert(v3.committed_text == "Hello, world.\n\nSecond paragraph.")
+    assert(v3.word_count == 4)
+}
+
+test "hindi devanagari and hinglish transcript formatting and srt export" {
+    let words_json = """
+[{"text":"नमस्ते","start":0.2,"end":0.7},{"text":"भाई,","start":0.7,"end":1.1},{"text":"deployment","start":1.1,"end":1.7},{"text":"हो","start":1.7,"end":1.9},{"text":"गया।","start":1.9,"end":2.4}]
+"""
+    let srt = words_to_srt(words_json)
+    assert(srt.contains("00:00:00,200 --> 00:00:02,400"))
+    assert(srt.contains("नमस्ते भाई, deployment हो गया।"))
+
+    let ts = words_to_timestamped_txt(words_json)
+    assert(ts == "[00:00] नमस्ते भाई, deployment हो गया।")
+}
+
+test "wispr flow history search and analytics" {
+    let records: Vec<RecordingSummary> = [
+        RecordingSummary {
+            id: "rec_1"
+            created_at_ms: 1735600000000
+            duration_ms: 60000
+            language: "en"
+            target_app: "WhatsApp"
+            transcript: "Let's meet at the airport terminal two before boarding."
+            status: "completed"
+            word_count: 100
+            audio_bytes: 1920044
+            starred: false
+        },
+        RecordingSummary {
+            id: "rec_2"
+            created_at_ms: 1735600100000
+            duration_ms: 120000
+            language: "hi"
+            target_app: "Telegram"
+            transcript: "Bhai airport pahunch gaya hoon, flight on time hai."
+            status: "completed"
+            word_count: 200
+            audio_bytes: 3840044
+            starred: true
+        },
+        RecordingSummary {
+            id: "rec_3"
+            created_at_ms: 1735600200000
+            duration_ms: 30000
+            language: "en"
+            target_app: "Notes"
+            transcript: ""
+            status: "interrupted"
+            word_count: 0
+            audio_bytes: 960044
+            starred: false
+        }
+    ]
+    let hits = search_recordings(records, "airport")
+    assert(hits.len() == 2)
+    // Starred match ranks higher when both contain "airport"
+    assert(hits[0].id == "rec_2")
+    assert(hits[1].id == "rec_1")
+
+    let stats = compute_history_stats(records)
+    assert(stats.total_recordings == 3)
+    assert(stats.completed_recordings == 2)
+    assert(stats.interrupted_recordings == 1)
+    assert(stats.total_words == 300)
+    assert(stats.total_duration_ms == 210000)
+    assert(stats.avg_wpm > 80)
+}
+
+test "c_api exports work end to end without trapping" {
+    assert(hex_blood_version() == 100)
+    let buf = Vec.filled<u8>(64, 0)
+    let n = hex_blood_pack_for_lang(std.bytes.of_str("hi-IN").view_of(), mut buf.items.slice_mut(0, 64))
+    assert(n == 8)
+    let got = std.text.from_utf8(buf.slice(0, 8))?
+    assert(got == "hi-mr-ur")
+}

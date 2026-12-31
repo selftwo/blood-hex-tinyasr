@@ -1,0 +1,150 @@
+// C ABI exports for `libhexblood.so`, called from Android JNI (`hextinyasr_jni.c`).
+//
+// Every string-producing export copies UTF-8 bytes into the caller-supplied `mut out: [u8]`
+// buffer and returns the full byte length required (or negative on invalid input).
+// If `out.len() < needed`, nothing overflows and the caller can reallocate and retry.
+
+fn copy_str_out(s: str, mut out: [u8]) -> i64 {
+    let bytes = std.bytes.of_str(s)
+    let needed = bytes.len()
+    if (out.len() >= needed) {
+        for i in 0..needed {
+            out[i] = bytes[i]
+        }
+    }
+    needed.to_i64()
+}
+
+fn str_from_utf8(input: [u8]) -> str {
+    let decoded = try std.text.from_utf8_slice(input)
+    if (decoded is .Ok(s)) {
+        s
+    } else {
+        ""
+    }
+}
+
+/// Returns the Blood core ABI version (100 = 1.0.0).
+@export("hex_blood_version")
+pub fn hex_blood_version() -> u32 {
+    100
+}
+
+/// Writes the canonical 38-pack / 75-language TinyASR catalog as JSON into `out`.
+@export("hex_blood_catalog_json")
+pub fn hex_blood_catalog_json(mut out: [u8]) -> i64 {
+    let packs = all_packs()
+    let json = std.json.encode(packs)
+    copy_str_out(json, mut out)
+}
+
+/// Maps a language/locale code (e.g. "hi-IN", "en", "mr") to its TinyASR pack ID (e.g. "hi-mr-ur").
+@export("hex_blood_pack_for_lang")
+pub fn hex_blood_pack_for_lang(lang: [u8], mut out: [u8]) -> i64 {
+    let l = str_from_utf8(lang)
+    let pack_id = pack_id_for_lang(l)
+    copy_str_out(pack_id, mut out)
+}
+
+/// Builds the comma-separated TinyLID candidate list from installed pack IDs and preferred languages.
+@export("hex_blood_lid_candidates")
+pub fn hex_blood_lid_candidates(installed_csv: [u8], preferred_csv: [u8], mut out: [u8]) -> i64 {
+    let inst = str_from_utf8(installed_csv)
+    let pref = str_from_utf8(preferred_csv)
+    let cands = build_lid_candidates(inst, pref)
+    copy_str_out(cands, mut out)
+}
+
+/// Writes a fresh 44-byte 16 kHz mono 16-bit PCM WAV header into `out`. Returns 44 on success, -1 if buffer < 44.
+@export("hex_blood_wav_header_init")
+pub fn hex_blood_wav_header_init(data_bytes: u64, mut out: [u8]) -> i32 {
+    if (out.len() < WAV_HEADER_SIZE) {
+        return -1
+    }
+    let hdr = build_wav_header(data_bytes)
+    for i in 0..WAV_HEADER_SIZE {
+        out[i] = hdr[i]
+    }
+    44
+}
+
+/// Patches an existing 44-byte WAV header for `data_bytes` payload. Returns 44 on success, -1 if buffer < 44.
+@export("hex_blood_wav_header_patch")
+pub fn hex_blood_wav_header_patch(data_bytes: u64, mut out: [u8]) -> i32 {
+    hex_blood_wav_header_init(data_bytes, mut out)
+}
+
+/// Validates a 44-byte WAV header against actual on-disk `file_size`.
+/// Returns: 1 = valid & clean, 2 = valid & needs header repair, 0 = invalid.
+/// Writes recoverable duration in ms to `duration_ms_out`.
+@export("hex_blood_wav_validate_header")
+pub fn hex_blood_wav_validate_header(header: [u8], file_size: u64, mut duration_ms_out: u64) -> i32 {
+    let info = inspect_wav_header(header, file_size)
+    duration_ms_out = info.duration_ms
+    if (!info.valid) {
+        0
+    } else if (info.needs_repair) {
+        2
+    } else {
+        1
+    }
+}
+
+/// Merges a TinyASR live JSON events array into the current StreamState JSON and outputs StreamView JSON.
+@export("hex_blood_merge_events")
+pub fn hex_blood_merge_events(state_json: [u8], events_json: [u8], mut out: [u8]) -> i64 {
+    let st = str_from_utf8(state_json)
+    let ev = str_from_utf8(events_json)
+    let view = merge_events_json(st, ev)
+    let json = std.json.encode(view)
+    copy_str_out(json, mut out)
+}
+
+/// Cleans and normalizes a raw transcript string.
+@export("hex_blood_format_transcript")
+pub fn hex_blood_format_transcript(raw: [u8], mut out: [u8]) -> i64 {
+    let s = str_from_utf8(raw)
+    let cleaned = clean_transcript(s)
+    copy_str_out(cleaned, mut out)
+}
+
+/// Exports TinyASR timed words JSON array as `.srt` subtitles.
+@export("hex_blood_format_srt")
+pub fn hex_blood_format_srt(words_json: [u8], mut out: [u8]) -> i64 {
+    let w = str_from_utf8(words_json)
+    let srt = words_to_srt(w)
+    copy_str_out(srt, mut out)
+}
+
+/// Exports TinyASR timed words JSON array as `[MM:SS] ...` timestamped text.
+@export("hex_blood_format_timestamped_txt")
+pub fn hex_blood_format_timestamped_txt(words_json: [u8], mut out: [u8]) -> i64 {
+    let w = str_from_utf8(words_json)
+    let txt = words_to_timestamped_txt(w)
+    copy_str_out(txt, mut out)
+}
+
+/// Searches recording summaries JSON for `query`, returning ranked SearchHit JSON array.
+@export("hex_blood_search_history")
+pub fn hex_blood_search_history(records_json: [u8], query: [u8], mut out: [u8]) -> i64 {
+    let rec_str = str_from_utf8(records_json)
+    let q_str = str_from_utf8(query)
+    let records = std.json.decode<Vec<RecordingSummary>>(rec_str) catch {
+        std.json.Bad { .. } => []
+    }
+    let hits = search_recordings(records, q_str)
+    let json = std.json.encode(hits)
+    copy_str_out(json, mut out)
+}
+
+/// Computes aggregate dictation analytics JSON from recording summaries JSON.
+@export("hex_blood_compute_stats")
+pub fn hex_blood_compute_stats(records_json: [u8], mut out: [u8]) -> i64 {
+    let rec_str = str_from_utf8(records_json)
+    let records = std.json.decode<Vec<RecordingSummary>>(rec_str) catch {
+        std.json.Bad { .. } => []
+    }
+    let stats = compute_history_stats(records)
+    let json = std.json.encode(stats)
+    copy_str_out(json, mut out)
+}

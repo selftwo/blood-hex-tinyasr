@@ -1,0 +1,171 @@
+// Durable 16 kHz mono 16-bit PCM WAV header builder, patcher, and crash-recovery validator.
+//
+// Every live dictation streams PCM frames directly to disk and updates the 44-byte RIFF/WAVE
+// header periodically so that even a sudden SIGKILL, battery loss, or OS eviction leaves a
+// playable, recoverable audio file with zero lost speech.
+
+pub const WAV_HEADER_SIZE: u64 = 44
+pub const WAV_SAMPLE_RATE: u32 = 16000
+pub const WAV_CHANNELS: u16 = 1
+pub const WAV_BITS_PER_SAMPLE: u16 = 16
+pub const WAV_BYTE_RATE: u32 = 32000
+pub const WAV_BLOCK_ALIGN: u16 = 2
+/// Maximum WAV data chunk payload that fits inside standard 32-bit RIFF length (4 GiB - 44).
+/// At 16 kHz mono 16-bit (32 KB/sec), this is >37 hours of continuous dictation.
+pub const MAX_WAV_DATA_BYTES: u64 = 4294967250
+
+@derive(Copy)
+pub struct WavInfo {
+    pub valid: bool
+    pub sample_rate: u32
+    pub channels: u16
+    pub bits_per_sample: u16
+    pub data_bytes: u64
+    pub duration_ms: u64
+    pub needs_repair: bool
+}
+
+/// Builds a valid 44-byte PCM WAV header for 16 kHz mono 16-bit audio with `data_bytes` payload.
+pub fn build_wav_header(data_bytes: u64) -> Vec<u8> {
+    let clamped: u32 = if (data_bytes > MAX_WAV_DATA_BYTES) {
+        MAX_WAV_DATA_BYTES.to_u32()
+    } else {
+        // Ensure even byte count (aligned to 2-byte PCM16 sample boundary)
+        let aligned = data_bytes - (data_bytes % 2)
+        aligned.to_u32()
+    }
+    let riff_size: u32 = clamped + 36
+    let b = std.bytes.Bytes.with_capacity(WAV_HEADER_SIZE)
+    // "RIFF"
+    b.push_str("RIFF")
+    b.push_u32_le(riff_size)
+    // "WAVEfmt "
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16) // PCM fmt chunk size
+    b.push_u16_le(1)  // AudioFormat = 1 (PCM)
+    b.push_u16_le(WAV_CHANNELS)
+    b.push_u32_le(WAV_SAMPLE_RATE)
+    b.push_u32_le(WAV_BYTE_RATE)
+    b.push_u16_le(WAV_BLOCK_ALIGN)
+    b.push_u16_le(WAV_BITS_PER_SAMPLE)
+    // "data"
+    b.push_str("data")
+    b.push_u32_le(clamped)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+fn read_u16_le(buf: [u8], off: u64) -> u16 {
+    let b0 = buf[off].to_u16()
+    let b1 = buf[off + 1].to_u16()
+    b0 | (b1 << 8)
+}
+
+fn read_u32_le(buf: [u8], off: u64) -> u32 {
+    let b0 = buf[off].to_u32()
+    let b1 = buf[off + 1].to_u32()
+    let b2 = buf[off + 2].to_u32()
+    let b3 = buf[off + 3].to_u32()
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+/// Validates a 44-byte WAV header against the actual on-disk file size (`file_size`).
+/// If the process crashed mid-recording and the header's `data_size` is 0 or smaller than
+/// `file_size - 44`, `needs_repair` is true and `data_bytes` reflects the actual recoverable PCM.
+pub fn inspect_wav_header(header: [u8], file_size: u64) -> WavInfo {
+    if (header.len() < WAV_HEADER_SIZE || file_size < WAV_HEADER_SIZE) {
+        return WavInfo {
+            valid: false
+            sample_rate: 0
+            channels: 0
+            bits_per_sample: 0
+            data_bytes: 0
+            duration_ms: 0
+            needs_repair: false
+        }
+    }
+    let is_riff = header[0] == 82 && header[1] == 73 && header[2] == 70 && header[3] == 70
+    let is_wave = header[8] == 87 && header[9] == 65 && header[10] == 86 && header[11] == 69
+    let is_fmt = header[12] == 102 && header[13] == 109 && header[14] == 116 && header[15] == 32
+    let is_data = header[36] == 100 && header[37] == 97 && header[38] == 116 && header[39] == 97
+    if (!is_riff || !is_wave || !is_fmt || !is_data) {
+        return WavInfo {
+            valid: false
+            sample_rate: 0
+            channels: 0
+            bits_per_sample: 0
+            data_bytes: 0
+            duration_ms: 0
+            needs_repair: false
+        }
+    }
+    let audio_fmt = read_u16_le(header, 20)
+    let channels = read_u16_le(header, 22)
+    let sample_rate = read_u32_le(header, 24)
+    let bits = read_u16_le(header, 34)
+    let header_data = read_u32_le(header, 40).to_u64()
+    if (audio_fmt != 1 || channels == 0 || sample_rate == 0 || bits != 16) {
+        return WavInfo {
+            valid: false
+            sample_rate: sample_rate
+            channels: channels
+            bits_per_sample: bits
+            data_bytes: 0
+            duration_ms: 0
+            needs_repair: false
+        }
+    }
+    let disk_data_raw = file_size - WAV_HEADER_SIZE
+    let disk_data = disk_data_raw - (disk_data_raw % 2)
+    let needs_repair = header_data != disk_data
+    let effective_data = disk_data
+    let bytes_per_sec = sample_rate.to_u64() * channels.to_u64() * 2
+    let duration_ms = if (bytes_per_sec > 0) {
+        (effective_data * 1000) / bytes_per_sec
+    } else {
+        0
+    }
+    WavInfo {
+        valid: true
+        sample_rate: sample_rate
+        channels: channels
+        bits_per_sample: bits
+        data_bytes: effective_data
+        duration_ms: duration_ms
+        needs_repair: needs_repair
+    }
+}
+
+/// Computes duration in milliseconds from a 16 kHz mono 16-bit PCM byte count.
+pub fn pcm16_duration_ms(data_bytes: u64) -> u64 {
+    let aligned = data_bytes - (data_bytes % 2)
+    (aligned * 1000) / WAV_BYTE_RATE.to_u64()
+}
+
+/// Durable file-level WAV repair helper (works with both real Fs and MemFs in tests).
+pub fn repair_wav_file(path: str) -> WavInfo needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    let info = inspect_wav_header(bytes.view_of(), bytes.len())
+    if (!info.valid) {
+        return info
+    }
+    if (!info.needs_repair) {
+        return info
+    }
+    let new_header = build_wav_header(info.data_bytes)
+    let out = std.bytes.Bytes.with_capacity(WAV_HEADER_SIZE + info.data_bytes)
+    out.push_bytes(new_header.view_of())
+    if (info.data_bytes > 0) {
+        let payload = bytes.slice(WAV_HEADER_SIZE, WAV_HEADER_SIZE + info.data_bytes)
+        out.push_bytes(payload.view_of())
+    }
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))?
+    WavInfo {
+        valid: true
+        sample_rate: info.sample_rate
+        channels: info.channels
+        bits_per_sample: info.bits_per_sample
+        data_bytes: info.data_bytes
+        duration_ms: info.duration_ms
+        needs_repair: false
+    }
+}

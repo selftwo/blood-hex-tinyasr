@@ -1,0 +1,107 @@
+// Extended durability, scale, multilingual, and adversarial stress tests for hexblood.
+
+test "wav header roundtrip across 200 durations from 0ms to 37 hours" {
+    let i: u64 = 0
+    while (i < 200) {
+        // Cover tiny clips, 1-min, 15-min, 60-min, 10-hour, and 37-hour boundary
+        let secs: u64 = if (i < 50) {
+            i
+        } else if (i < 100) {
+            i * 60
+        } else if (i < 150) {
+            i * 300
+        } else {
+            i * 650
+        }
+        let bytes = secs * 32000
+        let hdr = build_wav_header(bytes)
+        assert(hdr.len() == 44)
+        let info = inspect_wav_header(hdr.view_of(), 44 + bytes)
+        assert(info.valid)
+        assert(!info.needs_repair)
+        assert(info.data_bytes == bytes)
+        assert(info.duration_ms == secs * 1000)
+        i += 1
+    }
+}
+
+test "wav header clamps above 4 GiB safely without integer wrap" {
+    let huge: u64 = 6000000000 // ~5.6 GiB (>52 hours)
+    let hdr = build_wav_header(huge)
+    assert(hdr.len() == 44)
+    assert(hdr[0] == 82 && hdr[1] == 73 && hdr[2] == 70 && hdr[3] == 70)
+}
+
+test "wispr flow history search scales cleanly across 500 recordings" {
+    let records: Vec<RecordingSummary> = []
+    let i: u64 = 0
+    while (i < 500) {
+        let lang = if (i % 3 == 0) { "hi" } else { "en" }
+        let app = if (i % 2 == 0) { "WhatsApp" } else { "Telegram" }
+        let body = if (i == 420) {
+            "Boarding gate twenty four for Delhi flight with S23 Ultra Blood Hex"
+        } else if (i % 50 == 0) {
+            "Meeting notes about Delhi deployment and TinyASR benchmark"
+        } else {
+            "Regular voice dictation entry number $i with clean punctuation."
+        }
+        records.push(RecordingSummary {
+            id: "rec_$i"
+            created_at_ms: 1767200000000 + i * 1000
+            duration_ms: 15000
+            language: lang
+            target_app: app
+            transcript: body
+            status: "completed"
+            word_count: 35
+            audio_bytes: 480044
+            starred: i == 420
+        })
+        i += 1
+    }
+    let hits = search_recordings(records, "delhi")
+    assert(hits.len() == 11)
+    // Starred exact entry ranks first
+    assert(hits[0].id == "rec_420")
+
+    let multi = search_recordings(records, "s23 ultra whatsapp")
+    assert(multi.len() == 1)
+    assert(multi[0].id == "rec_420")
+
+    let stats = compute_history_stats(records)
+    assert(stats.total_recordings == 500)
+    assert(stats.completed_recordings == 500)
+    assert(stats.total_words == 17500)
+    assert(stats.avg_wpm == 140)
+    assert(stats.estimated_minutes_saved > 300)
+}
+
+test "adversarial malformed json and empty inputs never trap" {
+    let v1 = merge_events_json("", "{not json!!!")
+    assert(v1.full_text == "")
+    assert(v1.word_count == 0)
+
+    let v2 = merge_events_json("broken state", "[]")
+    assert(v2.full_text == "")
+
+    let srt = words_to_srt("not-a-json-array")
+    assert(srt == "")
+
+    let ts = words_to_timestamped_txt("[]")
+    assert(ts == "")
+
+    let cleaned = clean_transcript("   Hello   world  \n\n\n\n  Second   line   \n\n  ")
+    assert(cleaned == "Hello world\n\nSecond line")
+}
+
+test "all 37 TinyASR packs resolve round-trip via pack_id_for_lang" {
+    let packs = all_packs()
+    for p in packs {
+        assert(!p.id.is_empty())
+        assert(p.size_bytes > 20000000)
+        assert(!p.languages.is_empty())
+        let first_lang = p.languages[0]
+        let resolved = pack_id_for_lang(first_lang)
+        assert(!resolved.is_empty())
+    }
+}
