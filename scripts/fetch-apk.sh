@@ -9,11 +9,14 @@ PARTS=("part-00" "part-01" "part-02")
 EXPECTED_SHA256="90b1ef1275145be9e71cebdb0ddc8dd2dd6115026bb41ea62f74dc6dff4def77"
 OUT_PATH="${1:-$APK_NAME}"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-LOCAL_DIR="${REPO_ROOT}/${RELEASE_DIR}"
+LOCAL_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+  LOCAL_DIR="${REPO_ROOT}/${RELEASE_DIR}"
+fi
 
-if [[ -f "${LOCAL_DIR}/${APK_NAME}.part-00" && -f "${LOCAL_DIR}/${APK_NAME}.part-01" && -f "${LOCAL_DIR}/${APK_NAME}.part-02" ]]; then
+if [[ -n "${LOCAL_DIR}" && -f "${LOCAL_DIR}/${APK_NAME}.part-00" && -f "${LOCAL_DIR}/${APK_NAME}.part-01" && -f "${LOCAL_DIR}/${APK_NAME}.part-02" ]]; then
   echo "Reassembling ${APK_NAME} from local ${LOCAL_DIR}..."
   cat "${LOCAL_DIR}/${APK_NAME}.part-00" \
       "${LOCAL_DIR}/${APK_NAME}.part-01" \
