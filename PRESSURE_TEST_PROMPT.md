@@ -16,8 +16,9 @@ cd blood-hex-tinyasr
 ./scripts/fetch-apk.sh
 ```
 - **GitHub Repo**: https://github.com/selftwo/blood-hex-tinyasr
-- **Release APK (v1.0.0)**: https://github.com/selftwo/blood-hex-tinyasr/releases/download/v1.0.0/BloodHex-TinyASR-S23Ultra-arm64.apk
-- **Google Drive Mirror**: https://drive.google.com/file/d/19lSgFkLndKStyGvMhgeIfS816r5h0H4Q/view?usp=drivesdk
+- **Release Tag**: https://github.com/selftwo/blood-hex-tinyasr/releases/tag/v1.0.0
+- **One-Line APK Fetch**: `curl -fsSL https://raw.githubusercontent.com/selftwo/blood-hex-tinyasr/main/scripts/fetch-apk.sh | bash`
+- **Google Drive 1-Click APK**: https://drive.google.com/file/d/19lSgFkLndKStyGvMhgeIfS816r5h0H4Q/view?usp=drivesdk
 - **Expected SHA-256**: `90b1ef1275145be9e71cebdb0ddc8dd2dd6115026bb41ea62f74dc6dff4def77`
 
 ## Hard Constraints (Reject any suggestion that violates these)

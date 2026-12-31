@@ -20,10 +20,10 @@ You are taking over **Blood Hex** (`ly.anoma.hex.blood`), an offline Android key
 git clone https://github.com/selftwo/blood-hex-tinyasr.git
 cd blood-hex-tinyasr
 ./scripts/fetch-apk.sh
-# Downloads BloodHex-TinyASR-S23Ultra-arm64.apk (111.1 MiB) from GitHub Releases and verifies SHA-256:
+# Reassembles BloodHex-TinyASR-S23Ultra-arm64.apk (111.1 MiB) from releases/v1.0.0/ and verifies SHA-256:
 # 90b1ef1275145be9e71cebdb0ddc8dd2dd6115026bb41ea62f74dc6dff4def77
 ```
-- **Google Drive Mirror**: https://drive.google.com/file/d/19lSgFkLndKStyGvMhgeIfS816r5h0H4Q/view?usp=drivesdk
+- **Google Drive 1-Click Download**: https://drive.google.com/file/d/19lSgFkLndKStyGvMhgeIfS816r5h0H4Q/view?usp=drivesdk
 
 ---
 

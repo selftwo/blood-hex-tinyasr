@@ -10,9 +10,10 @@ Offline Android keyboard, unlimited crash-proof voice dictation, and Wispr Flow-
 
 | Source | Link / Command |
 |---|---|
-| **GitHub Release (Recommended)** | [BloodHex-TinyASR-S23Ultra-arm64.apk (v1.0.0)](https://github.com/selftwo/blood-hex-tinyasr/releases/download/v1.0.0/BloodHex-TinyASR-S23Ultra-arm64.apk) |
-| **CLI Fetch Script** | `./scripts/fetch-apk.sh` (downloads & verifies SHA-256) |
-| **Google Drive Mirror** | [View / Download](https://drive.google.com/file/d/19lSgFkLndKStyGvMhgeIfS816r5h0H4Q/view?usp=drivesdk) · [Direct](https://drive.google.com/uc?export=download&id=19lSgFkLndKStyGvMhgeIfS816r5h0H4Q) |
+| **1-Click Phone Download (Google Drive)** | [View / Download](https://drive.google.com/file/d/19lSgFkLndKStyGvMhgeIfS816r5h0H4Q/view?usp=drivesdk) · [Direct Download](https://drive.google.com/uc?export=download&id=19lSgFkLndKStyGvMhgeIfS816r5h0H4Q) |
+| **Inside Cloned Repo (Instant Offline)** | `./scripts/fetch-apk.sh` (reassembles `releases/v1.0.0/*.part-*` & verifies SHA-256) |
+| **One-Line Cloud Agent Fetch** | `curl -fsSL https://raw.githubusercontent.com/selftwo/blood-hex-tinyasr/main/scripts/fetch-apk.sh \| bash` |
+| **GitHub Release Notes** | [v1.0.0](https://github.com/selftwo/blood-hex-tinyasr/releases/tag/v1.0.0) |
 | **APK Size** | **`111.1 MiB`** (`116,533,270` bytes — R8 minified, compressed DEX & assets; only `7.20 MB` non-model app footprint) |
 | **SHA-256** | `90b1ef1275145be9e71cebdb0ddc8dd2dd6115026bb41ea62f74dc6dff4def77` |
 | **Package ID** | `ly.anoma.hex.blood` (installs cleanly **side-by-side** with Play Store `Hex keyboard (Beta)`) |
