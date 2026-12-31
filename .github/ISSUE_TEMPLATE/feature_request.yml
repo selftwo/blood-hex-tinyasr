@@ -1,0 +1,24 @@
+name: Feature / Improvement Proposal
+description: Suggest a usability improvement, performance optimization, or keyboard/dictation feature
+title: "[Enhancement]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Opportunity
+      description: What workflow or pain point would this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the expected UX or technical approach (remember Blood Hex is strictly Telegram TinyASR + Blood Core, 100% offline).
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context / Mockups
+      description: Any examples, comparisons (e.g., Gboard, Wispr Flow), or benchmarks.

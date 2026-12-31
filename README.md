@@ -97,9 +97,11 @@ blood build --release --opt 3 --lto full --target android-arm64 --emit cdylib \
 
 ---
 
-## Handoff & Cloud-Agent Testing Docs
-- **[HANDOFF.md](HANDOFF.md)**: Step-by-step live Android emulator / device testing & usability iteration guide across 6 user personas.
-- **[PRESSURE_TEST_PROMPT.md](PRESSURE_TEST_PROMPT.md)**: Copy-pasteable adversarial pressure-test prompt for cloud coding agents (R8, JNI/NEON, concurrency, crash durability, One UI, Malayalam/Hindi/English WER).
+## Contributing
+Anyone can collaborate via **GitHub Issues** and **Pull Requests** (from a fork). Direct pushes to `main` are blocked; every PR is reviewed and approved by the maintainers (`@selftwo`).
+- Read **[CONTRIBUTION.md](CONTRIBUTION.md)** before submitting a PR.
+- Live emulator/device test matrix: **[HANDOFF.md](HANDOFF.md)**
+- Adversarial cloud-agent audit prompt: **[PRESSURE_TEST_PROMPT.md](PRESSURE_TEST_PROMPT.md)**
 
 ---
 
